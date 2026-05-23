@@ -22,8 +22,8 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["var(--font-dm-sans)", "system-ui", "sans-serif"],
-        mono: ["var(--font-jetbrains-mono)", "monospace"],
+        sans: ['"Avenir Next"', '"Segoe UI"', '"Helvetica Neue"', "system-ui", "sans-serif"],
+        mono: ['"SFMono-Regular"', '"SF Mono"', "Menlo", "Consolas", "monospace"],
       },
       maxWidth: {
         content: "1200px",

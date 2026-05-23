@@ -1,58 +1,99 @@
-# Your task
+# ArmorHQ Dashboard
 
-ArmorHQ has a customer named Dana. She's the head of sales at a 200-person inside sales team and she pays us a lot of money. The last time her account manager talked to her, she said:
+Dana asked for one thing: a fast Monday-morning answer to whether her floor is improving, plus a clear shortlist of reps worth coaching first. This implementation turns the homepage into that operating view and exposes the same reporting data through thin API routes.
 
-> "I don't need another spreadsheet. I just want to know — week to week — whether my agents are getting better or worse, and who I should be talking to on Monday morning. Right now I'm guessing."
+## What I built
 
-Build her that dashboard at `/`.
+- A live dashboard at `/` centered on the rolling last-7-days connected-call count.
+- Four live reporting endpoints:
+  - `/api/weekly-digest`
+  - `/api/weekly-digest.csv`
+  - `/api/agents/[id]/scorecard`
+  - `/api/teams/[name]/summary`
+- A shared reporting/data layer in `src/lib/db.ts` so the UI and APIs use the same query logic.
+- A small Vitest suite for the metric-calculation logic.
 
-The data is already in your local database. Two tables, `agents` and `calls`. Around 3,000 calls across 12 agents over the last three weeks. Schema in `schema.sql`. Everything you query has to go through `src/lib/db.ts`.
+## Product decisions
 
-What goes on the dashboard is up to you. We hire people who can decide.
+### 1. Put Dana's Monday number first
 
-## Two non-negotiables
+The first card on the page is the non-negotiable KPI:
 
-1. **The number Dana checks every Monday.** She asks her operations lead "how many calls did we connect last week?" That number — calls whose `outcome` is `connected` and whose `started_at` falls within the rolling 7 days from right now — must appear clearly somewhere on the dashboard, and must come from a live query against the database. If it's wrong or hardcoded, the rest doesn't matter.
+- connected calls in the rolling last 7 days
+- queried live from SQLite
+- compared against the prior 7-day window for fast context
 
-2. **Ship the reporting API.** Dana's account manager and the customer success team need machine-readable access to the same data the dashboard shows, in four shapes. All four endpoints are live-queried, return JSON unless noted, and follow the error format below.
+That gives Dana the answer she already asks her ops lead every Monday without making her dig through tables.
 
-   **`/api/weekly-digest`** — last 28 days of overall activity. Returns:
-   - `data`: 28 entries, oldest first. Each: `date` (YYYY-MM-DD), `connected_count` (int), `total_count` (int), `by_team` (object mapping team name to connected calls that day).
-   - `top_agents`: 3 entries — the three agents with the most connected calls in the last 7 days. Each: `name`, `team`, `connected_count`.
-   - `meta`: `{ "generated_at": ISO 8601 string, "window_start": YYYY-MM-DD, "window_end": YYYY-MM-DD }`.
+### 2. Show week-over-week quality, not just volume
 
-   **`/api/weekly-digest.csv`** — same daily data as a CSV file the customer success team drops into Google Sheets. Columns: `date`, `connected_count`, `total_count`, `top_team`, `top_team_connects`. Header row required. `Content-Type: text/csv`. Team names can contain spaces — escape correctly.
+Connected volume alone can be misleading, so the dashboard also shows:
 
-   **`/api/agents/[id]/scorecard`** — one agent's last 14 days. Returns:
-   - `agent`: `{ "id", "name", "team", "hire_date" }`.
-   - `last_14_days`: 14 entries, oldest first. Each: `date`, `connected_count`, `total_count`.
-   - `totals`: `{ "connected_last_7", "connected_prior_7", "connect_rate_last_7" }` (rate is 0–1).
-   - `meta`: same shape as above.
-   - 404 if the id doesn't match an agent. Error body: `{ "error": "agent_not_found", "id": "<the id>" }`.
+- current rolling 7-day connect rate
+- week-over-week change in connect rate
+- best-performing team this week
 
-   **`/api/teams/[name]/summary`** — one team's roll-up for the last 7 days. Team names in the URL come URL-encoded (e.g. `West%20Coast`). Returns:
-   - `team`: `{ "name", "agent_count" }`.
-   - `last_7_days`: `{ "connected_count", "total_count", "connect_rate" }`.
-   - `agents`: array of `{ "id", "name", "connected_count", "total_count" }`, sorted descending by `connected_count`.
-   - `meta`: same shape.
-   - 404 if the team has no agents. Error body: `{ "error": "team_not_found", "name": "<the name>" }`.
+This helps answer Dana's actual question: are agents getting better or worse, not just busier or quieter.
 
-   **All four endpoints set `Cache-Control: no-store`** (numbers are always live).
-   **All error responses set the appropriate HTTP status code** (404 for the not-found cases above; 400 for malformed input if you encounter any).
-   **Don't repeat yourself** — the data layer is one module; the four routes are thin.
+### 3. Make the coaching list explicit
 
-## Constraints
+The "Monday morning list" ranks agents by:
 
-- Use this Next.js project. Don't start a new one.
-- Use the supplied UI components in `src/components/ui/`. If you need more, add them from the same library, which is called shadcn. Don't bring in a different one.
-- All data has to come through `src/lib/db.ts`. No queries anywhere else, no numbers pasted into the page or the API.
-- Don't add new top-level dependencies unless you really need to.
-- pnpm only.
-- Node 22.5 or newer (the local database uses Node's built-in `node:sqlite`). `.nvmrc` is provided.
-- The page has to look reasonable on a phone — Dana's at the airport a lot, so 375px wide must work. ArmorHQ logo is at `public/logo.png`. Put it in the header.
+1. no activity in the last 7 days
+2. then the largest connect-rate drop versus the agent's own prior week
+3. then whether the agent is lagging the current team baseline
 
-## The afterlife
+That ranking is implemented once in `src/lib/reporting.ts` and reused by the dashboard snapshot builder. I added a comment there because this is the most subjective product choice in the project.
 
-After this ships to Dana, our QA team needs to verify the numbers monthly without asking you. **Ship at least one automated test for the metric calculations.** Vitest is set up — `pnpm test` will run it. Pick what's worth testing.
+### 4. Keep machine-readable reporting close to the UI
 
-And in three months when an intern takes this over, they'll need to know what you decided and why. Comments where it matters.
+The API returns the same live numbers the page uses. The routes are intentionally thin and all set `Cache-Control: no-store` so downstream consumers always get a fresh view.
+
+## Notes on the data model
+
+- All queries flow through `src/lib/db.ts`, per the assessment requirement.
+- Time windows are based on rolling timestamps for the 7-day KPI endpoints.
+- Daily series in the digest and scorecard are zero-filled so consumers always receive complete windows even when a day has no activity.
+- Team names are decoded from URL params and malformed input returns `400`.
+
+## File guide
+
+- `src/app/page.tsx`
+  Dashboard UI and layout.
+- `src/lib/db.ts`
+  Database access and report assembly.
+- `src/lib/reporting.ts`
+  Pure metric helpers and ranking logic.
+- `src/lib/http.ts`
+  Shared `no-store` response helpers.
+- `src/app/api/**/route.ts`
+  Thin API wrappers over the shared reporting layer.
+- `src/lib/db.test.ts`
+  Focused tests for the reporting calculations.
+
+## Local development
+
+```bash
+pnpm install
+pnpm seed
+pnpm dev
+```
+
+The database is local SQLite in `data.db`, seeded by `scripts/seed.ts`.
+
+## Verification
+
+These checks pass:
+
+```bash
+pnpm test
+pnpm build
+./node_modules/.bin/tsc --noEmit
+./node_modules/.bin/eslint src --ext .ts,.tsx
+```
+
+## If I had more time
+
+- Add API route integration tests around status codes and response shapes.
+- Add small sparkline-style visuals per team for faster scanning on mobile.
+- Add lightweight filtering or drill-down from the dashboard into a selected team or rep.
